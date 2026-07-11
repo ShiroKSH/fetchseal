@@ -1,0 +1,66 @@
+{
+  "capture_id": "sha256:4cbce978bfaf8e4a74c9eb5b539e0fb27b1ecf753127a03b7b734828a1991427",
+  "content": {
+    "language": null,
+    "links": [],
+    "markdown": "FetchSeal conformance fixture.",
+    "sections": [
+      {
+        "citation_id": "S0001-e9d25d89",
+        "end_char": 30,
+        "heading_path": [],
+        "kind": "paragraph",
+        "locator": "chars:0-30",
+        "order": 1,
+        "sha256": "7c22f0bdc023299b142f30c0380493333d862ecf8714a8b2c24e2387682ad925",
+        "start_char": 0,
+        "text": "FetchSeal conformance fixture."
+      }
+    ],
+    "text": "FetchSeal conformance fixture.",
+    "title": null
+  },
+  "content_id": "sha256:b0fea1c21d3c0d35e039fc553f587a0672161d4bf6c5393f9b5fb91e33404b3a",
+  "policy_decisions": [
+    {
+      "allowed": true,
+      "reason": "conformance input",
+      "subject": "fixture"
+    }
+  ],
+  "provenance": {
+    "body_sha256": "b0fea1c21d3c0d35e039fc553f587a0672161d4bf6c5393f9b5fb91e33404b3a",
+    "elapsed_ms": 12,
+    "extractor": "text",
+    "extractor_version": "1",
+    "fetched_at": "2026-01-01T00:00:00.000Z",
+    "final_url": "https://example.com/conformance",
+    "policy": "strict-v1",
+    "redirect_chain": [],
+    "selected_peer_ip": "93.184.216.34",
+    "text_sha256": "7c22f0bdc023299b142f30c0380493333d862ecf8714a8b2c24e2387682ad925"
+  },
+  "request": {
+    "method": "GET",
+    "normalized_url": "https://example.com/conformance",
+    "requested_url": "https://example.com/conformance"
+  },
+  "response": {
+    "content_type": "text/plain",
+    "declared_content_length": 31,
+    "decoded_body_bytes": 31,
+    "reason_phrase": "OK",
+    "received_body_bytes": 31,
+    "selected_headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "status_code": 200
+  },
+  "schema_version": "1.0",
+  "trust": {
+    "active_content_executed": false,
+    "classification": "untrusted_external_content",
+    "instructions_are_data": true
+  },
+  "warnings": []
+}

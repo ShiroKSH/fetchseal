@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fetchseal.dev/schemas/context-artifact-v1.schema.json",
+  "title": "FetchSeal ContextArtifact v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "content_id", "capture_id", "request", "response", "provenance", "trust", "content", "warnings", "policy_decisions"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "content_id": {"$ref": "#/$defs/hashId"},
+    "capture_id": {"$ref": "#/$defs/hashId"},
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "requested_url", "normalized_url"],
+      "properties": {
+        "method": {"enum": ["GET", "HEAD"]},
+        "requested_url": {"type": "string", "maxLength": 8192},
+        "normalized_url": {"type": "string", "maxLength": 8192}
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status_code", "reason_phrase", "content_type", "declared_content_length", "received_body_bytes", "decoded_body_bytes", "selected_headers"],
+      "properties": {
+        "status_code": {"type": "integer", "minimum": 200, "maximum": 599},
+        "reason_phrase": {"$ref": "#/$defs/auxString"},
+        "content_type": {"$ref": "#/$defs/auxString"},
+        "declared_content_length": {"type": ["integer", "null"], "minimum": 0},
+        "received_body_bytes": {"type": "integer", "minimum": 0},
+        "decoded_body_bytes": {"type": "integer", "minimum": 0},
+        "selected_headers": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {"$ref": "#/$defs/auxString"},
+          "additionalProperties": {"$ref": "#/$defs/auxString"}
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["final_url", "redirect_chain", "fetched_at", "elapsed_ms", "selected_peer_ip", "body_sha256", "text_sha256", "extractor", "extractor_version", "policy"],
+      "properties": {
+        "final_url": {"$ref": "#/$defs/auxString"},
+        "redirect_chain": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/redirect"}},
+        "fetched_at": {"type": "string", "format": "date-time", "maxLength": 2000000},
+        "elapsed_ms": {"type": "integer", "minimum": 0},
+        "selected_peer_ip": {"$ref": "#/$defs/auxString"},
+        "body_sha256": {"$ref": "#/$defs/hash"},
+        "text_sha256": {"$ref": "#/$defs/hash"},
+        "extractor": {"$ref": "#/$defs/auxString"},
+        "extractor_version": {"$ref": "#/$defs/auxString"},
+        "policy": {"$ref": "#/$defs/auxString"}
+      }
+    },
+    "trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["classification", "instructions_are_data", "active_content_executed"],
+      "properties": {
+        "classification": {"const": "untrusted_external_content"},
+        "instructions_are_data": {"const": true},
+        "active_content_executed": {"const": false}
+      }
+    },
+    "content": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "language", "text", "markdown", "sections", "links"],
+      "properties": {
+        "title": {"type": ["string", "null"], "maxLength": 2000000},
+        "language": {"type": ["string", "null"], "maxLength": 2000000},
+        "text": {"type": "string", "maxLength": 2000000},
+        "markdown": {"type": "string", "maxLength": 2000000},
+        "sections": {"type": "array", "maxItems": 2000, "items": {"$ref": "#/$defs/section"}},
+        "links": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/link"}}
+      }
+    },
+    "warnings": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/auxString"}},
+    "policy_decisions": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/decision"}}
+  },
+  "$defs": {
+    "auxString": {"type": "string", "maxLength": 2000000},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hashId": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "subject", "reason"],
+      "properties": {"allowed": {"type": "boolean"}, "subject": {"$ref": "#/$defs/auxString"}, "reason": {"$ref": "#/$defs/auxString"}}
+    },
+    "redirect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_url", "status_code", "raw_location", "normalized_to_url", "selected_peer_ip", "policy_decisions"],
+      "properties": {
+        "from_url": {"$ref": "#/$defs/auxString"}, "status_code": {"enum": [301, 302, 303, 307, 308]}, "raw_location": {"$ref": "#/$defs/auxString"},
+        "normalized_to_url": {"$ref": "#/$defs/auxString"}, "selected_peer_ip": {"$ref": "#/$defs/auxString"},
+        "policy_decisions": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/decision"}}
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["citation_id", "order", "kind", "heading_path", "locator", "start_char", "end_char", "text", "sha256"],
+      "properties": {
+        "citation_id": {"type": "string", "maxLength": 2000000, "pattern": "^S[0-9]{4,}-[0-9a-f]{8}$"}, "order": {"type": "integer", "minimum": 1},
+        "kind": {"$ref": "#/$defs/auxString"}, "heading_path": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/auxString"}}, "locator": {"type": "string", "maxLength": 2000000},
+        "start_char": {"type": ["integer", "null"], "minimum": 0}, "end_char": {"type": ["integer", "null"], "minimum": 0},
+        "text": {"type": "string", "maxLength": 2000000}, "sha256": {"$ref": "#/$defs/hash"}
+      }
+    },
+    "link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "url", "locator"],
+      "properties": {"text": {"type": "string", "maxLength": 2000000}, "url": {"type": "string", "maxLength": 8192}, "locator": {"type": "string", "maxLength": 2000000}}
+    }
+  }
+}

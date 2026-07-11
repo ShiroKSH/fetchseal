@@ -1,0 +1,99 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fetchseal"
+version = "0.1.0a1"
+description = "Compile an untrusted public URL into a bounded, verifiable context artifact"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "ShiroKSH", email = "kushidashiro@gmail.com" }]
+keywords = ["security", "ssrf", "provenance", "citations", "context"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.8,<2"]
+dev = [
+  "build>=1.2",
+  "hypothesis>=6.100",
+  "jsonschema>=4.23",
+  "mypy>=1.13",
+  "pip-audit>=2.7",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-cov>=6",
+  "ruff>=0.9",
+  "twine>=6",
+]
+
+[project.scripts]
+fetchseal = "fetchseal.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fetchseal"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"schemas/context-artifact-v1.schema.json" = "fetchseal/schemas/context-artifact-v1.schema.json"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/schemas",
+  "/docs",
+  "/examples",
+  "/README.md",
+  "/LICENSE",
+  "/CHANGELOG.md",
+  "/SECURITY.md",
+  "/CONTRIBUTING.md",
+  "/PLAN.md",
+]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --strict-config"
+testpaths = ["tests"]
+asyncio_mode = "strict"
+markers = ["integration: local socket integration tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["fetchseal"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "if __name__ == .__main__.:",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF"]
+ignore = ["S101", "S603"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S104"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["fetchseal"]
+warn_unreachable = true
