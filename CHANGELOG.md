@@ -12,7 +12,7 @@
 - Reject invalid Unicode scalars and post-encoding oversized URLs; preflight HTML whitespace normalization and link joining before attacker-sized allocations; escape C1 controls in interactive JSON output.
 - Bound cache manifest/body/artifact reads and writes; make replay and direct body access verify the complete manifest, artifact, capture/content ID, hash, and body binding.
 - Refactor transport into pinned connection orchestration and a bounded HTTP/1.1 codec; close redirect, decompression, no-body response, and total-deadline edge cases.
-- Make artifact decoding schema-strict and bind every nonvolatile field into the capture fingerprint, intentionally excluding fetch time and latency for stable IDs and regenerating pre-release capture IDs.
+- Make artifact decoding schema-strict, preflight CLI and cache JSON nesting, and bind every nonvolatile field into the capture fingerprint, intentionally excluding fetch time and latency for stable IDs and regenerating pre-release capture IDs.
 - Bound HTML/XML structure and aggregate extraction work before materializing attacker-controlled output.
 - Harden URL/IP policy, numeric resource limits, compressed framing, terminal output, and MCP serialization limits.
 - Report ordinary section edits as `changed` in offline artifact diffs instead of unrelated add/remove pairs.

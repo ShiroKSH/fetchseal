@@ -13,11 +13,12 @@ from typing import Any
 from .errors import CacheError, IntegrityError
 from .limits import FetchLimits
 from .models import ContextArtifact
-from .serialization import canonical_json_bytes, sha256_hex
+from .serialization import canonical_json_bytes, check_json_nesting, sha256_hex
 
 _CAPTURE_RE = re.compile(r"(?:sha256:)?([0-9a-f]{64})\Z")
 CACHE_MAX_BODY_BYTES = FetchLimits().max_decoded_body_bytes
 CACHE_MAX_MANIFEST_BYTES = 64 * 1024
+_CACHE_MAX_JSON_NESTING = FetchLimits().max_json_nesting
 # The model permits eight independent 2M-character aggregates. This covers their
 # worst-case UTF-8/JSON representation plus bounded collection structure.
 CACHE_MAX_ARTIFACT_BYTES = 128 * 1024 * 1024
@@ -86,9 +87,13 @@ class CacheStore:
         )
         body = _read_limited(directory / "body.bin", CACHE_MAX_BODY_BYTES, "cached body")
         try:
-            manifest_data = json.loads(manifest_bytes)
-            artifact_data = json.loads(artifact_bytes)
-        except (RecursionError, ValueError) as exc:
+            manifest_text = manifest_bytes.decode("utf-8")
+            artifact_text = artifact_bytes.decode("utf-8")
+            check_json_nesting(manifest_text, _CACHE_MAX_JSON_NESTING)
+            check_json_nesting(artifact_text, _CACHE_MAX_JSON_NESTING)
+            manifest_data = json.loads(manifest_text)
+            artifact_data = json.loads(artifact_text)
+        except (RecursionError, UnicodeDecodeError, ValueError) as exc:
             raise CacheError("capture could not be read") from exc
         if not isinstance(manifest_data, dict) or not isinstance(artifact_data, dict):
             raise CacheError("capture files are malformed")

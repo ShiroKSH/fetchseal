@@ -215,6 +215,22 @@ def test_cache_loads_reject_each_oversized_file(
             load(artifact.capture_id)
 
 
+def test_cache_load_rejects_excessive_json_nesting_before_parsing(
+    artifact_factory, tmp_path: Path, monkeypatch
+) -> None:
+    artifact = artifact_factory()
+    store = CacheStore(tmp_path)
+    directory = store.record(artifact, b"hello world")
+    (directory / "artifact.json").write_bytes(b'{"x":' + b"[" * 64 + b"0" + b"]" * 64 + b"}")
+
+    def reject_json_loads(*args, **kwargs):
+        raise AssertionError("over-nested JSON must be rejected before parsing")
+
+    monkeypatch.setattr(cache_module.json, "loads", reject_json_loads)
+    with pytest.raises(CacheError, match="could not be read"):
+        store.replay(artifact.capture_id)
+
+
 def test_cache_loads_accept_files_at_each_exact_limit(
     artifact_factory, tmp_path: Path, monkeypatch
 ) -> None:
@@ -463,9 +479,7 @@ def test_strict_deserialization_enforces_redirect_chain_limit(artifact_factory) 
         ContextArtifact.from_dict(data)
 
 
-def test_cache_body_missing_capture_and_default_directory(
-    artifact_factory, tmp_path: Path, monkeypatch
-) -> None:
+def test_cache_body_and_missing_capture(artifact_factory, tmp_path: Path) -> None:
     artifact = artifact_factory()
     store = CacheStore(tmp_path)
     store.record(artifact, b"hello world")
@@ -474,5 +488,9 @@ def test_cache_body_missing_capture_and_default_directory(
         store.body("sha256:" + "0" * 64)
     with pytest.raises(CacheError, match="could not be read"):
         store.replay("sha256:" + "0" * 64)
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+
+
+def test_default_cache_dir_uses_platform_environment(tmp_path: Path, monkeypatch) -> None:
+    cache_environment = "LOCALAPPDATA" if cache_module.os.name == "nt" else "XDG_CACHE_HOME"
+    monkeypatch.setenv(cache_environment, str(tmp_path))
     assert default_cache_dir() == tmp_path / "fetchseal"

@@ -19,9 +19,10 @@ from .limits import FetchLimits
 from .models import ContextArtifact
 from .policy import CustomPolicy, StrictPolicy
 from .schema import get_schema
-from .serialization import canonical_json_bytes
+from .serialization import canonical_json_bytes, check_json_nesting
 
 _COMMANDS = {"fetch", "inspect", "replay", "diff", "schema"}
+_ARTIFACT_MAX_JSON_NESTING = FetchLimits().max_json_nesting
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -203,6 +204,7 @@ def _load_artifact(value: str, store: CacheStore) -> ContextArtifact:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError("artifact file is not valid UTF-8 JSON") from exc
+        check_json_nesting(text, _ARTIFACT_MAX_JSON_NESTING)
         try:
             data = json.loads(text)
         except RecursionError as exc:

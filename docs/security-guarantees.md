@@ -38,9 +38,10 @@ status ceilings before canonical serialization, verification, hashing, or
 offline diffing.
 
 Cache record and read paths cap manifests at 64 KiB, decoded bodies at 8 MiB,
-and artifact JSON at 128 MiB. Replay and direct body reads use the same bounded
-loader and verify the manifest, hashes, capture/content identifiers, artifact,
-and body binding before returning data.
+and artifact JSON at 128 MiB. CLI and cache artifact inputs reject JSON deeper
+than 64 container levels before parsing. Replay and direct body reads use the
+same bounded loader and verify the manifest, hashes, capture/content identifiers,
+artifact, and body binding before returning data.
 
 CLI text and Markdown escape terminal controls. Interactive JSON/JSONL output
 escapes C1 controls with JSON-valid `\u` sequences; file and pipe output keeps

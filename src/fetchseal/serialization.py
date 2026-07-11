@@ -7,6 +7,31 @@ import json
 from typing import Any
 
 
+def check_json_nesting(value: str, maximum: int) -> None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for character in value:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            if depth > maximum:
+                raise ValueError("JSON nesting exceeds the limit")
+        elif character in "]}":
+            depth -= 1
+            if depth < 0:
+                break
+
+
 def canonical_json_bytes(value: Any) -> bytes:
     return json.dumps(
         value,

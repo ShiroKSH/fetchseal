@@ -9,6 +9,7 @@ from typing import TypeAlias, cast
 from ..errors import ExtractionError
 from ..limits import FetchLimits
 from ..models import Content, Section, make_section
+from ..serialization import check_json_nesting
 from .base import (
     CharacterBudget,
     ExtractionResult,
@@ -26,7 +27,10 @@ def extract_json(
     body: bytes, content_type_header: str | None, limits: FetchLimits
 ) -> ExtractionResult:
     text = decode_text(body, content_type_header)
-    _check_nesting(text, limits.max_json_nesting)
+    try:
+        check_json_nesting(text, limits.max_json_nesting)
+    except ValueError as exc:
+        raise ExtractionError("JSON nesting exceeds the limit") from exc
     try:
         value = cast(_JsonValue, json.loads(text, parse_constant=_reject_constant))
     except (json.JSONDecodeError, RecursionError, ValueError) as exc:
@@ -112,31 +116,6 @@ def _check_string_token(value: str, maximum_characters: int) -> None:
             length += 1
         if length > maximum_characters:
             raise ExtractionError("extracted text exceeds the character limit")
-
-
-def _check_nesting(text: str, maximum: int) -> None:
-    depth = 0
-    in_string = False
-    escaped = False
-    for char in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-        elif char in "[{":
-            depth += 1
-            if depth > maximum:
-                raise ExtractionError("JSON nesting exceeds the limit")
-        elif char in "]}":
-            depth -= 1
-            if depth < 0:
-                break
 
 
 def _pointer_token(value: str) -> str:

@@ -6,6 +6,7 @@ import pytest
 
 from fetchseal.diff import diff_artifacts
 from fetchseal.limits import FetchLimits
+from fetchseal.serialization import check_json_nesting
 
 
 @pytest.mark.parametrize(
@@ -28,6 +29,13 @@ def test_limits_reject_non_finite_and_wrong_numeric_types(name: str, value: obje
 
 def test_redirect_limit_matches_artifact_schema() -> None:
     assert FetchLimits(max_redirects=64).max_redirects == 64
+
+
+def test_json_nesting_preflight_accepts_exact_limit_and_rejects_one_more() -> None:
+    check_json_nesting('{"x":' + "[" * 63 + '"[{\\"}]"' + "]" * 63 + "}", 64)
+
+    with pytest.raises(ValueError, match="nesting"):
+        check_json_nesting('{"x":' + "[" * 64 + "0" + "]" * 64 + "}", 64)
     with pytest.raises(ValueError, match="64"):
         FetchLimits(max_redirects=65)
 

@@ -351,6 +351,18 @@ def test_json_depth_and_syntax_are_bounded() -> None:
     assert valid.content.text == "1e+308"
 
 
+def test_json_nesting_preflight_ignores_escaped_container_tokens_in_strings() -> None:
+    result = extract(
+        b'{"x":"[{\\"}]"}',
+        "application/json",
+        None,
+        replace(FetchLimits(), max_json_nesting=1),
+        "https://example.com/",
+    )
+
+    assert result.content.sections[0].text == '"[{\\"}]"'
+
+
 def test_json_rendering_is_bounded_before_sections_are_materialized(monkeypatch) -> None:
     created_sections = 0
     original_make_section = json_extractor.make_section

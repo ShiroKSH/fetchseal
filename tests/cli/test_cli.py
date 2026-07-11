@@ -90,9 +90,16 @@ def test_explicit_artifact_file_reads_are_bounded_and_typed(
     assert message in captured.err
 
 
-def test_explicit_artifact_file_rejects_excessive_json_nesting(tmp_path: Path, capsys) -> None:
+def test_explicit_artifact_file_rejects_excessive_json_nesting(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
     artifact_path = tmp_path / "artifact.json"
-    artifact_path.write_bytes(b"[" * 5_000 + b"]" * 5_000)
+    artifact_path.write_bytes(b'{"x":' + b"[" * 64 + b"0" + b"]" * 64 + b"}")
+
+    def reject_json_loads(*args, **kwargs):
+        raise AssertionError("over-nested JSON must be rejected before parsing")
+
+    monkeypatch.setattr(cli_module.json, "loads", reject_json_loads)
 
     assert main(["diff", str(artifact_path), str(artifact_path)]) == 2
     captured = capsys.readouterr()
