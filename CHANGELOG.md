@@ -4,6 +4,7 @@
 
 ## 0.1.0a1 - 2026-07-11
 
+- Publish PEP 639 license metadata and project links, and allow GitHub prereleases without enabling PyPI publishing.
 - Ignore malformed HTML link authorities and translate malformed redirect authorities into typed errors instead of leaking `ValueError`.
 - Bound informational HTTP responses and DNS resolver concurrency; reject ragged TLS EOF.
 - Redact every query value from exported request, redirect, and HTML-link URLs without output expansion; omit a query when placeholders would make it larger.
