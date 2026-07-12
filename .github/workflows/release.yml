@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
@@ -42,9 +44,10 @@ jobs:
         env:
           NAME_CLEARANCE_CONFIRMED: ${{ inputs.name_clearance_confirmed }}
           PUBLISH_PYPI: ${{ inputs.publish_pypi }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         shell: python
         run: |
-          import os, pathlib, re, tomllib
+          import os, pathlib, re, subprocess, tomllib
           if (
               os.environ["PUBLISH_PYPI"] == "true"
               and os.environ["NAME_CLEARANCE_CONFIRMED"] != "true"
@@ -54,6 +57,15 @@ jobs:
           tag = os.environ["GITHUB_REF_NAME"]
           if os.environ["GITHUB_REF_TYPE"] != "tag" or tag != f"v{version}":
               raise SystemExit(f"publish must run from tag v{version}")
+          tag_commit = subprocess.check_output(
+              ["git", "rev-list", "-n", "1", tag], text=True
+          ).strip()
+          default_ref = f"refs/remotes/origin/{os.environ['DEFAULT_BRANCH']}"
+          if subprocess.run(
+              ["git", "merge-base", "--is-ancestor", tag_commit, default_ref],
+              check=False,
+          ).returncode:
+              raise SystemExit(f"tag {tag} must point to a commit on {default_ref}")
           changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
           heading = rf"(?:\[{re.escape(version)}\]|{re.escape(version)})(?:[ \t]+-[ \t]+[^\n]+)?"
           match = re.search(rf"(?ms)^## {heading}[ \t]*\n(.*?)(?=^## |\Z)", changelog)
