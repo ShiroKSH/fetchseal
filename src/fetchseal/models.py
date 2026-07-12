@@ -228,9 +228,11 @@ class Provenance:
             ),
             "artifact provenance",
         )
-        chain = _object_list(data["redirect_chain"], "artifact redirect chain")
-        if len(chain) > ARTIFACT_MAX_REDIRECTS:
-            raise IntegrityError("artifact redirect chain is malformed")
+        chain = _object_list(
+            data["redirect_chain"],
+            "artifact redirect chain",
+            maximum=ARTIFACT_MAX_REDIRECTS,
+        )
         return cls(
             final_url=_string(data["final_url"], "artifact final URL"),
             redirect_chain=tuple(RedirectHop.from_dict(item) for item in chain),

@@ -31,6 +31,8 @@ _INTEGER_LIMITS = (
     "max_xml_depth",
     "max_xml_nodes",
     "max_html_nodes",
+    "max_chunk_count",
+    "max_json_nodes",
 )
 
 
@@ -55,6 +57,8 @@ class FetchLimits:
     max_xml_depth: int = 64
     max_xml_nodes: int = 100_000
     max_html_nodes: int = 100_000
+    max_chunk_count: int = 16 * 1024
+    max_json_nodes: int = 100_000
 
     def __post_init__(self) -> None:
         for name in _REAL_LIMITS:

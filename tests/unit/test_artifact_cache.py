@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import threading
+import tracemalloc
 from dataclasses import replace
 from pathlib import Path
 
@@ -48,6 +55,201 @@ def test_capture_id_excludes_fetch_timing(artifact_factory) -> None:
     )
     changed_timing.verify()
     assert changed_timing.capture_id == first.capture_id
+
+
+def test_concurrent_recording_and_reads_share_one_capture_commit(
+    artifact_factory, tmp_path: Path, monkeypatch
+) -> None:
+    body = b"same captured body"
+    first = artifact_factory(body)
+    second = replace(
+        first,
+        provenance=replace(
+            first.provenance,
+            fetched_at="2030-01-01T00:00:00.000Z",
+            elapsed_ms=9_999,
+        ),
+    )
+    second.verify()
+    assert second.capture_id == first.capture_id
+    assert second.canonical_json() != first.canonical_json()
+
+    original_atomic_write = cache_module._atomic_write
+    first_artifact_written = threading.Event()
+    release_first_writer = threading.Event()
+    second_done = threading.Event()
+    reader_done = threading.Event()
+    errors: list[BaseException] = []
+    replayed: list[ContextArtifact] = []
+
+    def gated_atomic_write(path: Path, data: bytes) -> None:
+        original_atomic_write(path, data)
+        if path.name == "artifact.json" and data == first.canonical_json():
+            first_artifact_written.set()
+            if not release_first_writer.wait(5):
+                raise AssertionError("timed out waiting to release the first cache writer")
+
+    monkeypatch.setattr(cache_module, "_atomic_write", gated_atomic_write)
+    first_store = CacheStore(tmp_path)
+    second_store = CacheStore(tmp_path)
+
+    def record(store: CacheStore, artifact: ContextArtifact, done: threading.Event) -> None:
+        try:
+            store.record(artifact, body)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    def replay() -> None:
+        try:
+            replayed.append(second_store.replay(first.capture_id))
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            reader_done.set()
+
+    first_done = threading.Event()
+    first_thread = threading.Thread(target=record, args=(first_store, first, first_done))
+    second_thread = threading.Thread(target=record, args=(second_store, second, second_done))
+    reader_thread = threading.Thread(target=replay)
+    first_thread.start()
+    assert first_artifact_written.wait(2)
+    second_thread.start()
+    reader_thread.start()
+    assert not second_done.wait(0.2)
+    assert not reader_done.wait(0.2)
+
+    release_first_writer.set()
+    for thread in (first_thread, second_thread, reader_thread):
+        thread.join(timeout=5)
+
+    assert all(not thread.is_alive() for thread in (first_thread, second_thread, reader_thread))
+    assert first_done.is_set() and second_done.is_set() and reader_done.is_set()
+    assert not errors
+    assert replayed == [first]
+    assert second_store.replay(first.capture_id) == first
+    assert second_store.body(first.capture_id) == body
+    capture = first.capture_id.removeprefix("sha256:")
+    assert (tmp_path / "locks" / f"{capture}.lock").stat().st_size == 1
+
+
+def test_capture_lock_blocks_another_process(tmp_path: Path) -> None:
+    capture = "a" * 64
+    script = """
+import sys
+from pathlib import Path
+from fetchseal.cache import _capture_lock
+
+with _capture_lock(Path(sys.argv[1]), sys.argv[2]):
+    print("locked", flush=True)
+    sys.stdin.buffer.read(1)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path), capture],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    acquired = threading.Event()
+
+    def acquire_in_parent() -> None:
+        with cache_module._capture_lock(tmp_path, capture):
+            acquired.set()
+
+    thread = threading.Thread(target=acquire_in_parent)
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "locked"
+        thread.start()
+        assert not acquired.wait(0.2)
+        assert process.stdin is not None
+        process.stdin.write("x")
+        process.stdin.flush()
+        assert process.wait(timeout=5) == 0
+        assert acquired.wait(2)
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "fork") or not hasattr(os, "register_at_fork"),
+    reason="requires POSIX fork handlers",
+)
+def test_capture_lock_registry_resets_after_fork(tmp_path: Path) -> None:
+    capture = "b" * 64
+    parent_locked = threading.Event()
+    release_parent = threading.Event()
+
+    def hold_parent_lock() -> None:
+        with cache_module._capture_lock(tmp_path, capture):
+            parent_locked.set()
+            if not release_parent.wait(5):
+                raise AssertionError("timed out waiting to release the parent cache lock")
+
+    parent_thread = threading.Thread(target=hold_parent_lock)
+    parent_thread.start()
+    assert parent_locked.wait(2)
+
+    read_descriptor, write_descriptor = os.pipe()
+    child_pid: int | None = None
+    read_open = True
+    try:
+        child_pid = os.fork()
+        if child_pid == 0:
+            os.close(read_descriptor)
+            exit_code = 0
+            try:
+                with cache_module._capture_lock(tmp_path, capture):
+                    os.write(write_descriptor, b"1")
+            except BaseException:
+                exit_code = 1
+            finally:
+                os.close(write_descriptor)
+            os._exit(exit_code)
+
+        os.close(write_descriptor)
+        assert select.select([read_descriptor], [], [], 0.2)[0] == []
+        release_parent.set()
+        assert select.select([read_descriptor], [], [], 2)[0] == [read_descriptor]
+        assert os.read(read_descriptor, 1) == b"1"
+        os.close(read_descriptor)
+        read_open = False
+        waited_pid, status = os.waitpid(child_pid, 0)
+        assert waited_pid == child_pid
+        assert os.waitstatus_to_exitcode(status) == 0
+        child_pid = None
+    finally:
+        release_parent.set()
+        parent_thread.join(timeout=2)
+        if read_open:
+            os.close(read_descriptor)
+        if child_pid is not None:
+            waited_pid, _ = os.waitpid(child_pid, os.WNOHANG)
+            if waited_pid == 0:
+                os.kill(child_pid, signal.SIGKILL)
+                os.waitpid(child_pid, 0)
+
+    assert not parent_thread.is_alive()
+
+
+def test_record_repairs_an_incomplete_first_commit(artifact_factory, tmp_path: Path) -> None:
+    body = b"repairable body"
+    artifact = artifact_factory(body)
+    capture = artifact.capture_id.removeprefix("sha256:")
+    directory = tmp_path / "captures" / capture
+    directory.mkdir(parents=True)
+    (directory / "artifact.json").write_bytes(artifact.canonical_json())
+
+    store = CacheStore(tmp_path)
+    assert store.record(artifact, body) == directory
+    assert store.replay(artifact.capture_id) == artifact
+    assert store.body(artifact.capture_id) == body
 
 
 def test_verify_detects_text_section_capture_and_trust_tampering(artifact_factory) -> None:
@@ -221,14 +423,58 @@ def test_cache_load_rejects_excessive_json_nesting_before_parsing(
     artifact = artifact_factory()
     store = CacheStore(tmp_path)
     directory = store.record(artifact, b"hello world")
-    (directory / "artifact.json").write_bytes(b'{"x":' + b"[" * 64 + b"0" + b"]" * 64 + b"}")
+    artifact_bytes = b'{"x":' + b"[" * 64 + b"0" + b"]" * 64 + b"}"
+    (directory / "artifact.json").write_bytes(artifact_bytes)
+    manifest_path = directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["artifact_sha256"] = sha256_hex(artifact_bytes)
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
 
-    def reject_json_loads(*args, **kwargs):
-        raise AssertionError("over-nested JSON must be rejected before parsing")
+    original_loads = cache_module.json.loads
+
+    def reject_json_loads(value, *args, **kwargs):
+        if value == artifact_bytes.decode():
+            raise AssertionError("over-nested JSON must be rejected before parsing")
+        return original_loads(value, *args, **kwargs)
 
     monkeypatch.setattr(cache_module.json, "loads", reject_json_loads)
     with pytest.raises(CacheError, match="could not be read"):
         store.replay(artifact.capture_id)
+
+
+def test_cache_load_rejects_artifact_breadth_before_parsing(
+    artifact_factory, tmp_path: Path, monkeypatch
+) -> None:
+    artifact = artifact_factory()
+    store = CacheStore(tmp_path)
+    directory = store.record(artifact, b"hello world")
+    data = artifact.to_dict()
+    data["provenance"]["redirect_chain"] = [{}] * 5_001
+    artifact_text = json.dumps(data, separators=(",", ":"))
+    (directory / "artifact.json").write_text(artifact_text, encoding="utf-8")
+    manifest_path = directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["artifact_sha256"] = sha256_hex(artifact_text.encode())
+    manifest_path.write_bytes(canonical_json_bytes(manifest))
+
+    original_loads = cache_module.json.loads
+    parsed_artifact = False
+
+    def reject_artifact_loads(value, *args, **kwargs):
+        nonlocal parsed_artifact
+        if value == artifact_text:
+            parsed_artifact = True
+            raise AssertionError("over-broad artifact JSON must be rejected before parsing")
+        return original_loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(cache_module.json, "loads", reject_artifact_loads)
+    tracemalloc.start()
+    with pytest.raises(CacheError, match="could not be read"):
+        store.replay(artifact.capture_id)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert parsed_artifact is False
+    assert peak < 10 * 1024 * 1024
 
 
 def test_cache_loads_accept_files_at_each_exact_limit(
@@ -474,9 +720,25 @@ def test_strict_deserialization_enforces_redirect_chain_limit(artifact_factory) 
         "selected_peer_ip": "93.184.216.34",
         "policy_decisions": [],
     }
-    data["provenance"]["redirect_chain"] = [hop] * 65
-    with pytest.raises(IntegrityError, match="redirect chain"):
+    data["provenance"]["redirect_chain"] = [hop] * 64
+    assert len(ContextArtifact._from_dict_unverified(data).provenance.redirect_chain) == 64
+
+    data["provenance"]["redirect_chain"].append(hop)
+    with pytest.raises(IntegrityError, match=r"redirect chain.*limit"):
         ContextArtifact.from_dict(data)
+
+
+def test_redirect_chain_limit_precedes_entry_scan_and_copy(artifact_factory) -> None:
+    data = artifact_factory().to_dict()
+    data["provenance"]["redirect_chain"] = [{}] * 500_000
+
+    tracemalloc.start()
+    with pytest.raises(IntegrityError, match=r"redirect chain.*limit"):
+        ContextArtifact.from_dict(data)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert peak < 100_000
 
 
 def test_cache_body_and_missing_capture(artifact_factory, tmp_path: Path) -> None:
@@ -488,6 +750,7 @@ def test_cache_body_and_missing_capture(artifact_factory, tmp_path: Path) -> Non
         store.body("sha256:" + "0" * 64)
     with pytest.raises(CacheError, match="could not be read"):
         store.replay("sha256:" + "0" * 64)
+    assert not (tmp_path / "locks" / f"{'0' * 64}.lock").exists()
 
 
 def test_default_cache_dir_uses_platform_environment(tmp_path: Path, monkeypatch) -> None:

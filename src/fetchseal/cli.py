@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from .cache import CACHE_MAX_ARTIFACT_BYTES, CacheStore
+from .cache import CACHE_MAX_ARTIFACT_BYTES, CacheStore, _read_bounded
 from .client import Client
 from .diff import diff_artifacts
 from .errors import FetchSealError
@@ -19,7 +19,7 @@ from .limits import FetchLimits
 from .models import ContextArtifact
 from .policy import CustomPolicy, StrictPolicy
 from .schema import get_schema
-from .serialization import canonical_json_bytes, check_json_nesting
+from .serialization import JSONStructureError, canonical_json_bytes, check_artifact_json_structure
 
 _COMMANDS = {"fetch", "inspect", "replay", "diff", "schema"}
 _ARTIFACT_MAX_JSON_NESTING = FetchLimits().max_json_nesting
@@ -197,14 +197,21 @@ def _load_artifact(value: str, store: CacheStore) -> ContextArtifact:
     candidate = Path(value)
     if candidate.is_file():
         with candidate.open("rb") as handle:
-            raw = handle.read(CACHE_MAX_ARTIFACT_BYTES + 1)
+            raw = _read_bounded(handle, CACHE_MAX_ARTIFACT_BYTES)
         if len(raw) > CACHE_MAX_ARTIFACT_BYTES:
             raise ValueError("artifact file exceeds the input limit")
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError("artifact file is not valid UTF-8 JSON") from exc
-        check_json_nesting(text, _ARTIFACT_MAX_JSON_NESTING)
+        try:
+            check_artifact_json_structure(text, _ARTIFACT_MAX_JSON_NESTING)
+        except JSONStructureError as exc:
+            if exc.kind == "root":
+                raise ValueError("artifact JSON root must be an object") from exc
+            if exc.kind == "nesting":
+                raise ValueError("artifact JSON nesting exceeds the input limit") from exc
+            raise ValueError("artifact JSON structure exceeds the input limit") from exc
         try:
             data = json.loads(text)
         except RecursionError as exc:
