@@ -15,6 +15,7 @@ from conftest import (
     http_response,
 )
 
+import fetchseal.resolver as resolver_module
 from fetchseal.errors import (
     BodyLimitError,
     DecompressionLimitError,
@@ -358,6 +359,29 @@ def test_resolver_timeout_is_capped_by_total_deadline() -> None:
         connector=FakeConnector([FakeSocket(http_response())]),
     ).fetch("https://example.com/", limits=limits)
     assert 0 < resolver.calls[0][2] <= limits.total_timeout
+
+
+def test_timed_out_system_resolver_does_not_starve_followup_fetch(monkeypatch) -> None:
+    slow_command = (resolver_module.sys.executable, "-c", "import time; time.sleep(60)")
+    quick_command = (
+        resolver_module.sys.executable,
+        "-c",
+        'print(\'{"addresses":["93.184.216.34"]}\', end="")',
+    )
+    monkeypatch.setattr(resolver_module, "_CAPACITY", resolver_module.BoundedSemaphore(1))
+    monkeypatch.setattr(resolver_module, "_WORKER_COMMAND", slow_command)
+
+    with pytest.raises(TimeoutError, match="DNS"):
+        SecureTransport(connector=FakeConnector([])).fetch(
+            "https://slow.example/",
+            limits=replace(FetchLimits(), dns_timeout=0.2, total_timeout=1.0),
+        )
+
+    monkeypatch.setattr(resolver_module, "_WORKER_COMMAND", quick_command)
+    response = SecureTransport(
+        connector=FakeConnector([FakeSocket(http_response(b"recovered"))])
+    ).fetch("https://recovered.example/")
+    assert response.body == b"recovered"
 
 
 def test_falsey_injected_resolver_and_connector_are_preserved() -> None:

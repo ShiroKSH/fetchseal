@@ -9,7 +9,7 @@ from typing import TypeAlias, cast
 from ..errors import ExtractionError
 from ..limits import FetchLimits
 from ..models import Content, Section, make_section
-from ..serialization import check_json_nesting
+from ..serialization import JSONStructureError, check_json_structure
 from .base import (
     CharacterBudget,
     ExtractionResult,
@@ -28,9 +28,20 @@ def extract_json(
 ) -> ExtractionResult:
     text = decode_text(body, content_type_header)
     try:
-        check_json_nesting(text, limits.max_json_nesting)
-    except ValueError as exc:
-        raise ExtractionError("JSON nesting exceeds the limit") from exc
+        check_json_structure(
+            text,
+            limits.max_json_nesting,
+            maximum_root_items=limits.max_sections,
+            maximum_container_items=limits.max_json_nodes,
+            maximum_total_values=limits.max_json_nodes,
+            maximum_containers=limits.max_json_nodes,
+        )
+    except JSONStructureError as exc:
+        if exc.kind == "nesting":
+            raise ExtractionError("JSON nesting exceeds the limit") from exc
+        if exc.kind == "root_items":
+            raise ExtractionError("extracted sections exceed the limit") from exc
+        raise ExtractionError("JSON node count exceeds the limit") from exc
     try:
         value = cast(_JsonValue, json.loads(text, parse_constant=_reject_constant))
     except (json.JSONDecodeError, RecursionError, ValueError) as exc:

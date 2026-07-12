@@ -466,6 +466,73 @@ def test_json_top_level_limit_precedes_rendering_and_allows_exact_limit(monkeypa
     assert [section.locator for section in result.content.sections] == ["/0", "/1"]
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'[0,"[,]",{"value":"{\\"}"}]',
+        b'{"a":0,"b":"[,]","c":{"value":"{\\"}"}}',
+    ],
+)
+def test_json_breadth_limit_precedes_eager_parsing(
+    body: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reject_json_loads(*args, **kwargs):
+        raise AssertionError("over-broad JSON must be rejected before parsing")
+
+    monkeypatch.setattr(json_extractor.json, "loads", reject_json_loads)
+    with pytest.raises(ExtractionError, match="sections exceed"):
+        extract(
+            body,
+            "application/json",
+            None,
+            replace(FetchLimits(), max_sections=2),
+            "https://example.com/",
+        )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"a":[0,1,2]}',
+        b'{"a":{"b":0,"c":"[,] {\\"}","d":2}}',
+    ],
+)
+def test_json_nested_node_limit_precedes_eager_parsing(
+    body: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def reject_json_loads(*args, **kwargs):
+        raise AssertionError("over-broad nested JSON must be rejected before parsing")
+
+    monkeypatch.setattr(json_extractor.json, "loads", reject_json_loads)
+    with pytest.raises(ExtractionError, match="node count"):
+        extract(
+            body,
+            "application/json",
+            None,
+            replace(FetchLimits(), max_json_nodes=4),
+            "https://example.com/",
+        )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"a":[0,1]}',
+        b'{"a":{"b":"[,] {\\"}","c":0}}',
+    ],
+)
+def test_json_nested_node_limit_allows_exact_boundary(body: bytes) -> None:
+    result = extract(
+        body,
+        "application/json",
+        None,
+        replace(FetchLimits(), max_json_nodes=4),
+        "https://example.com/",
+    )
+
+    assert len(result.content.sections) == 1
+
+
 def test_xml_rejects_entities_and_bounds_depth() -> None:
     with pytest.raises(ExtractionError, match="DTD"):
         extract(

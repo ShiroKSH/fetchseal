@@ -144,6 +144,31 @@ def test_strict_policy_accepts_global_addresses(address: str) -> None:
     assert "public" in reason or "global" in reason
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "168.63.129.16",
+        "::ffff:a83f:8110",
+        "64:ff9b::a83f:8110",
+    ],
+)
+def test_strict_policy_denies_azure_wireserver_address_variants(address: str) -> None:
+    allowed, _ = StrictPolicy().classify_ip(address)
+    assert not allowed
+
+
+@pytest.mark.parametrize(
+    "addresses",
+    [
+        ("168.63.129.16",),
+        ("1.1.1.1", "168.63.129.16"),
+    ],
+)
+def test_azure_wireserver_dns_answers_fail_closed(addresses: tuple[str, ...]) -> None:
+    with pytest.raises(UnsafeIPAddressError, match="denied address"):
+        StrictPolicy().validate_addresses(addresses)
+
+
 def test_mixed_dns_answers_fail_closed() -> None:
     with pytest.raises(UnsafeIPAddressError):
         StrictPolicy().validate_addresses(("1.1.1.1", "127.0.0.1"))

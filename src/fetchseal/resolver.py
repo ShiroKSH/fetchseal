@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
-import socket
+import json
+import os
+import subprocess
+import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
+from pathlib import Path
 from threading import BoundedSemaphore
 from typing import Protocol
 
 from .errors import ResolutionError, TimeoutError
 
 _MAX_CONCURRENT_LOOKUPS = 4
-_EXECUTOR = ThreadPoolExecutor(
-    max_workers=_MAX_CONCURRENT_LOOKUPS,
-    thread_name_prefix="fetchseal-dns",
+_MAX_ADDRESSES = 1_024
+_MAX_WORKER_RESPONSE_BYTES = 64 * 1024
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+_WORKER_COMMAND = (
+    sys.executable,
+    "-I",
+    str(Path(__file__).with_name("_resolver_worker.py")),
 )
 _CAPACITY = BoundedSemaphore(_MAX_CONCURRENT_LOOKUPS)
 
@@ -26,26 +32,57 @@ class Resolver(Protocol):
 class SystemResolver:
     def resolve(self, host: str, port: int, timeout: float) -> tuple[str, ...]:
         deadline = time.monotonic() + timeout
-        if not _CAPACITY.acquire(timeout=max(timeout, 0.0)):
+        capacity = _CAPACITY
+        if not capacity.acquire(timeout=max(timeout, 0.0)):
             raise TimeoutError("DNS resolution timed out")
         try:
-            future = _EXECUTOR.submit(socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM)
-        except RuntimeError as exc:
-            _CAPACITY.release()
-            raise ResolutionError("DNS resolver is unavailable") from exc
-        future.add_done_callback(lambda _: _CAPACITY.release())
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            future.cancel()
-            raise TimeoutError("DNS resolution timed out")
-        try:
-            records = future.result(timeout=remaining)
-        except FutureTimeout as exc:
-            future.cancel()
-            raise TimeoutError("DNS resolution timed out") from exc
-        except socket.gaierror as exc:
-            raise ResolutionError("DNS resolution failed") from exc
-        addresses = tuple(dict.fromkeys(str(record[4][0]) for record in records))
-        if not addresses:
-            raise ResolutionError("DNS resolution returned no addresses")
-        return addresses
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("DNS resolution timed out")
+            request = json.dumps(
+                {"host": host, "port": port},
+                ensure_ascii=True,
+                separators=(",", ":"),
+            ).encode("ascii")
+            try:
+                completed = subprocess.run(
+                    _WORKER_COMMAND,
+                    input=request,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=remaining,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise TimeoutError("DNS resolution timed out") from exc
+            except OSError as exc:
+                raise ResolutionError("DNS resolver is unavailable") from exc
+            if completed.returncode != 0:
+                raise ResolutionError("DNS resolution failed")
+            if len(completed.stdout) > _MAX_WORKER_RESPONSE_BYTES:
+                raise ResolutionError("DNS resolver returned too much data")
+            return _parse_worker_response(completed.stdout)
+        finally:
+            capacity.release()
+
+
+def _parse_worker_response(raw: bytes) -> tuple[str, ...]:
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ResolutionError("DNS resolver returned malformed data") from exc
+    if not isinstance(payload, dict) or set(payload) != {"addresses"}:
+        raise ResolutionError("DNS resolver returned malformed data")
+    values = payload["addresses"]
+    if (
+        not isinstance(values, list)
+        or not values
+        or len(values) > _MAX_ADDRESSES
+        or not all(isinstance(item, str) for item in values)
+    ):
+        raise ResolutionError("DNS resolver returned malformed data")
+    addresses = tuple(dict.fromkeys(values))
+    if not addresses:
+        raise ResolutionError("DNS resolution returned no addresses")
+    return addresses

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -105,3 +106,36 @@ def test_explicit_artifact_file_rejects_excessive_json_nesting(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "nesting" in captured.err
+
+
+def test_explicit_artifact_file_rejects_non_object_root_before_parsing(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    artifact_path = tmp_path / "artifact.json"
+    artifact_path.write_text("[{}]", encoding="utf-8")
+
+    def reject_json_loads(*args, **kwargs):
+        raise AssertionError("non-object artifact JSON must be rejected before parsing")
+
+    monkeypatch.setattr(cli_module.json, "loads", reject_json_loads)
+
+    assert main(["diff", str(artifact_path), str(artifact_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "root must be an object" in captured.err
+
+
+def test_explicit_artifact_file_does_not_preallocate_the_full_input_limit(
+    tmp_path: Path, capsys
+) -> None:
+    artifact_path = tmp_path / "artifact.json"
+    payload = "[" + "{}," * 348_999 + "{}]"
+    artifact_path.write_text(payload, encoding="utf-8")
+
+    tracemalloc.start()
+    assert main(["diff", str(artifact_path), str(artifact_path)]) == 2
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert peak < len(payload) * 10
+    assert "root must be an object" in capsys.readouterr().err

@@ -6,7 +6,11 @@ import pytest
 
 from fetchseal.diff import diff_artifacts
 from fetchseal.limits import FetchLimits
-from fetchseal.serialization import check_json_nesting
+from fetchseal.serialization import (
+    check_artifact_json_structure,
+    check_json_nesting,
+    check_json_structure,
+)
 
 
 @pytest.mark.parametrize(
@@ -20,6 +24,8 @@ from fetchseal.serialization import check_json_nesting
         ("max_sections", 1.5),
         ("max_links", True),
         ("max_informational_responses", 0),
+        ("max_chunk_count", 0),
+        ("max_json_nodes", 0),
     ],
 )
 def test_limits_reject_non_finite_and_wrong_numeric_types(name: str, value: object) -> None:
@@ -38,6 +44,33 @@ def test_json_nesting_preflight_accepts_exact_limit_and_rejects_one_more() -> No
         check_json_nesting('{"x":' + "[" * 64 + "0" + "]" * 64 + "}", 64)
     with pytest.raises(ValueError, match="64"):
         FetchLimits(max_redirects=65)
+
+
+def test_json_structure_preflight_counts_only_real_container_items() -> None:
+    check_json_structure(
+        ' { "escaped": "[,]{\\"}", "nested": [0, {"x": true}] } ',
+        3,
+        maximum_container_items=2,
+        maximum_total_values=6,
+        maximum_containers=3,
+        expected_root="object",
+    )
+
+    with pytest.raises(ValueError, match="root items"):
+        check_json_structure("[0,1,2]", 1, maximum_container_items=2)
+    with pytest.raises(ValueError, match="values"):
+        check_json_structure("[[0,1],[2,3]]", 2, maximum_total_values=6)
+    with pytest.raises(ValueError, match="containers"):
+        check_json_structure("[[[]]]", 3, maximum_containers=2)
+    with pytest.raises(ValueError, match="root must be an object"):
+        check_json_structure("[]", 1, expected_root="object")
+
+
+def test_artifact_json_preflight_allows_largest_v1_container() -> None:
+    check_artifact_json_structure('{"items":[' + "0," * 4_999 + "0]}", 64)
+
+    with pytest.raises(ValueError, match="container items"):
+        check_artifact_json_structure('{"items":[' + "0," * 5_000 + "0]}", 64)
 
 
 def test_informational_response_limit_accepts_positive_integers() -> None:

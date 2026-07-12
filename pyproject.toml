@@ -4,11 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fetchseal"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Compile an untrusted public URL into a bounded, verifiable context artifact"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "ShiroKSH", email = "kushidashiro@gmail.com" }]
 keywords = ["security", "ssrf", "provenance", "citations", "context"]
 classifiers = [
@@ -41,6 +42,12 @@ dev = [
 
 [project.scripts]
 fetchseal = "fetchseal.cli:main"
+
+[project.urls]
+Repository = "https://github.com/ShiroKSH/fetchseal"
+Documentation = "https://github.com/ShiroKSH/fetchseal/tree/main/docs"
+Issues = "https://github.com/ShiroKSH/fetchseal/issues"
+Security = "https://github.com/ShiroKSH/fetchseal/security/policy"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fetchseal"]

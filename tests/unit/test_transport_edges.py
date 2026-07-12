@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import io
 import socket
 import ssl
 import threading
@@ -12,6 +13,7 @@ from dataclasses import replace
 import pytest
 from conftest import PUBLIC_IP, FakeConnector, FakeResolver, FakeSocket, http_response
 
+import fetchseal._resolver_worker as resolver_worker
 import fetchseal.resolver as resolver_module
 import fetchseal.transport as transport_module
 from fetchseal.errors import (
@@ -92,6 +94,7 @@ def test_redirect_limit_and_invalid_target() -> None:
         (b"HTTP/1.1 200 OK\r\nBad Name: x\r\n\r\n", NetworkError),
         (b"HTTP/1.1 200 OK\r\nX: a\x00b\r\n\r\n", NetworkError),
         (b"HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\n", NetworkError),
+        (b"HTTP/1.1 200 OK\r\nContent-Length: \xb2\r\n\r\n", NetworkError),
         (b"HTTP/1.1 200 OK\r\nContent-Length: " + b"9" * 5_000 + b"\r\n\r\n", BodyLimitError),
         (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: compress\r\n\r\n", UnsupportedMediaType),
         (b"HTTP/1.1 200 OK\r\n\r\nabc", None),
@@ -142,6 +145,24 @@ def test_chunk_and_identity_decoded_limits() -> None:
     limits = replace(FetchLimits(), max_raw_body_bytes=4, max_decoded_body_bytes=4)
     with pytest.raises(BodyLimitError):
         run_response(chunked, limits=limits)
+
+
+def test_chunk_count_limit_accepts_boundary_and_rejects_next_chunk() -> None:
+    limits = replace(FetchLimits(), max_chunk_count=2)
+    accepted = http_response(
+        b"1;part=first\r\na\r\n1;part=second\r\nb\r\n0;complete=yes\r\nX-Trace: ok\r\n\r\n",
+        headers=[("Transfer-Encoding", "chunked")],
+        add_length=False,
+    )
+    assert run_response(accepted, limits=limits).body == b"ab"
+
+    rejected = http_response(
+        b"1;part=first\r\na\r\n1;part=second\r\nb\r\n1;part=third\r\nc\r\n0\r\n\r\n",
+        headers=[("Transfer-Encoding", "chunked")],
+        add_length=False,
+    )
+    with pytest.raises(BodyLimitError, match="too many chunks"):
+        run_response(rejected, limits=limits)
 
 
 def test_zlib_and_raw_deflate_are_supported() -> None:
@@ -394,83 +415,189 @@ def test_default_connector_maps_tls_handshake_eof_and_closes_socket(monkeypatch)
     assert raw.closed
 
 
-def test_system_resolver_success_failure_and_timeout(monkeypatch) -> None:
+def test_system_resolver_worker_success_failure_and_malformed_output(monkeypatch) -> None:
+    completed = resolver_module.subprocess.CompletedProcess(
+        resolver_module._WORKER_COMMAND,
+        0,
+        b'{"addresses":["93.184.216.34","93.184.216.34"]}',
+    )
+
+    def succeed(*args, **kwargs):
+        assert resolver_module.json.loads(kwargs["input"]) == {
+            "host": "example.com",
+            "port": 443,
+        }
+        return completed
+
+    monkeypatch.setattr(resolver_module.subprocess, "run", succeed)
+    assert SystemResolver().resolve("example.com", 443, 1) == (PUBLIC_IP,)
+
+    for response in (
+        resolver_module.subprocess.CompletedProcess(resolver_module._WORKER_COMMAND, 2, b""),
+        resolver_module.subprocess.CompletedProcess(
+            resolver_module._WORKER_COMMAND, 0, b'{"addresses":[]}'
+        ),
+        resolver_module.subprocess.CompletedProcess(
+            resolver_module._WORKER_COMMAND, 0, b"not-json"
+        ),
+        resolver_module.subprocess.CompletedProcess(
+            resolver_module._WORKER_COMMAND,
+            0,
+            b"x" * (resolver_module._MAX_WORKER_RESPONSE_BYTES + 1),
+        ),
+    ):
+        monkeypatch.setattr(
+            resolver_module.subprocess,
+            "run",
+            lambda *args, response=response, **kwargs: response,
+        )
+        with pytest.raises(ResolutionError):
+            SystemResolver().resolve("example.com", 443, 1)
+
+    def unavailable(*args, **kwargs):
+        raise OSError("worker could not start")
+
+    monkeypatch.setattr(resolver_module.subprocess, "run", unavailable)
+    with pytest.raises(ResolutionError, match="unavailable"):
+        SystemResolver().resolve("example.com", 443, 1)
+    monkeypatch.setattr(resolver_module.subprocess, "run", succeed)
+    assert SystemResolver().resolve("example.com", 443, 1) == (PUBLIC_IP,)
+
+
+def test_resolver_worker_protocol_success(monkeypatch) -> None:
+    class Stream:
+        def __init__(self, value: bytes = b"") -> None:
+            self.buffer = io.BytesIO(value)
+
+    stdin = Stream(b'{"host":"example.com","port":443}')
+    stdout = Stream()
+    monkeypatch.setattr(resolver_worker.sys, "stdin", stdin)
+    monkeypatch.setattr(resolver_worker.sys, "stdout", stdout)
     monkeypatch.setattr(
-        resolver_module.socket,
+        resolver_worker.socket,
         "getaddrinfo",
         lambda *args: [
             (socket.AF_INET, socket.SOCK_STREAM, 0, "", (PUBLIC_IP, 443)),
             (socket.AF_INET, socket.SOCK_STREAM, 0, "", (PUBLIC_IP, 443)),
         ],
     )
-    assert SystemResolver().resolve("example.com", 443, 1) == (PUBLIC_IP,)
 
-    def fail(*args):
-        raise socket.gaierror
-
-    monkeypatch.setattr(resolver_module.socket, "getaddrinfo", fail)
-    with pytest.raises(ResolutionError):
-        SystemResolver().resolve("example.com", 443, 1)
+    assert resolver_worker.main() == 0
+    assert resolver_module.json.loads(stdout.buffer.getvalue()) == {"addresses": [PUBLIC_IP]}
 
 
-def test_resolver_timeout_retains_capacity_until_lookup_finishes(monkeypatch) -> None:
-    callbacks = []
+@pytest.mark.parametrize(
+    "raw_request",
+    [
+        b"not-json",
+        b"[]",
+        b'{"host":"example.com"}',
+        b'{"host":"example.com","port":true}',
+        b'{"host":"example.com","port":0}',
+        b"x" * (resolver_worker._MAX_REQUEST_BYTES + 1),
+    ],
+)
+def test_resolver_worker_rejects_malformed_requests(monkeypatch, raw_request: bytes) -> None:
+    class Stream:
+        def __init__(self, value: bytes = b"") -> None:
+            self.buffer = io.BytesIO(value)
 
-    class RunningFuture:
-        def add_done_callback(self, callback):
-            callbacks.append(callback)
+    monkeypatch.setattr(resolver_worker.sys, "stdin", Stream(raw_request))
+    monkeypatch.setattr(resolver_worker.sys, "stdout", Stream())
+    monkeypatch.setattr(
+        resolver_worker.socket,
+        "getaddrinfo",
+        lambda *args: pytest.fail("invalid worker input must not reach getaddrinfo"),
+    )
+    assert resolver_worker.main() == 3
 
-        def result(self, timeout):
-            raise resolver_module.FutureTimeout
 
-        def cancel(self):
-            return False
+def test_resolver_worker_maps_lookup_failures_and_bounds_answers(monkeypatch) -> None:
+    class Stream:
+        def __init__(self, value: bytes = b"") -> None:
+            self.buffer = io.BytesIO(value)
 
-    class Executor:
-        def __init__(self) -> None:
-            self.submissions = 0
+    request = b'{"host":"example.com","port":443}'
 
-        def submit(self, *args):
-            self.submissions += 1
-            return RunningFuture()
+    def run_with(result) -> int:
+        monkeypatch.setattr(resolver_worker.sys, "stdin", Stream(request))
+        monkeypatch.setattr(resolver_worker.sys, "stdout", Stream())
 
-    executor = Executor()
-    monkeypatch.setattr(resolver_module, "_EXECUTOR", executor)
-    monkeypatch.setattr(resolver_module, "_CAPACITY", threading.BoundedSemaphore(1))
+        def getaddrinfo(*args):
+            if isinstance(result, BaseException):
+                raise result
+            return result
 
-    with pytest.raises(TimeoutError, match="DNS"):
-        SystemResolver().resolve("first.example", 443, 0.01)
-    with pytest.raises(TimeoutError, match="DNS"):
-        SystemResolver().resolve("second.example", 443, 0.01)
-    assert executor.submissions == 1
+        monkeypatch.setattr(resolver_worker.socket, "getaddrinfo", getaddrinfo)
+        return resolver_worker.main()
 
-    callbacks[0](None)
-    with pytest.raises(TimeoutError, match="DNS"):
-        SystemResolver().resolve("third.example", 443, 0.01)
-    assert executor.submissions == 2
+    assert run_with(socket.gaierror()) == 2
+    assert run_with([]) == 3
+    too_many = [
+        (socket.AF_INET, socket.SOCK_STREAM, 0, "", (f"192.0.2.{index}", 443))
+        for index in range(resolver_worker._MAX_ADDRESSES + 1)
+    ]
+    assert run_with(too_many) == 3
+    assert run_with([()]) == 3
+
+
+def test_system_resolver_worker_resolves_localhost() -> None:
+    assert SystemResolver().resolve("localhost", 80, 3)
+
+
+def test_resolver_timeouts_kill_workers_and_release_all_capacity(monkeypatch) -> None:
+    slow_command = (resolver_module.sys.executable, "-c", "import time; time.sleep(60)")
+    quick_command = (
+        resolver_module.sys.executable,
+        "-c",
+        'print(\'{"addresses":["93.184.216.34"]}\', end="")',
+    )
+    monkeypatch.setattr(resolver_module, "_CAPACITY", threading.BoundedSemaphore(4))
+    monkeypatch.setattr(resolver_module, "_WORKER_COMMAND", slow_command)
+    failures: list[BaseException] = []
+
+    def resolve_slow(index: int) -> None:
+        try:
+            SystemResolver().resolve(f"slow-{index}.example", 443, 0.2)
+        except BaseException as exc:
+            failures.append(exc)
+
+    threads = [threading.Thread(target=resolve_slow, args=(index,)) for index in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(failures) == 4
+    assert all(isinstance(exc, TimeoutError) for exc in failures)
+    monkeypatch.setattr(resolver_module, "_WORKER_COMMAND", quick_command)
+    assert SystemResolver().resolve("recovered.example", 443, 3) == (PUBLIC_IP,)
 
 
 @pytest.mark.asyncio
-async def test_async_cancellation_does_not_release_a_running_resolver_slot(monkeypatch) -> None:
+async def test_async_cancellation_releases_capacity_after_worker_teardown(monkeypatch) -> None:
     started = threading.Event()
     release = threading.Event()
-    finished = threading.Event()
-    calls = 0
+    worker_done = threading.Event()
 
-    def blocking_getaddrinfo(*args):
-        nonlocal calls
-        calls += 1
+    def controlled_run(*args, **kwargs):
         started.set()
         release.wait()
-        finished.set()
-        return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (PUBLIC_IP, 443))]
+        raise resolver_module.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
 
-    executor = resolver_module.ThreadPoolExecutor(max_workers=1)
-    monkeypatch.setattr(resolver_module, "_EXECUTOR", executor)
+    def resolve_first() -> None:
+        try:
+            resolver.resolve("first.example", 443, 1.0)
+        except TimeoutError:
+            pass
+        finally:
+            worker_done.set()
+
     monkeypatch.setattr(resolver_module, "_CAPACITY", threading.BoundedSemaphore(1))
-    monkeypatch.setattr(resolver_module.socket, "getaddrinfo", blocking_getaddrinfo)
+    monkeypatch.setattr(resolver_module.subprocess, "run", controlled_run)
     resolver = SystemResolver()
-    task = asyncio.create_task(asyncio.to_thread(resolver.resolve, "first.example", 443, 1.0))
+    task = asyncio.create_task(asyncio.to_thread(resolve_first))
     try:
         assert await asyncio.to_thread(started.wait, 1.0)
         task.cancel()
@@ -478,11 +605,18 @@ async def test_async_cancellation_does_not_release_a_running_resolver_slot(monke
             await task
         with pytest.raises(TimeoutError, match="DNS"):
             await asyncio.to_thread(resolver.resolve, "second.example", 443, 0.01)
-        assert calls == 1
         release.set()
-        assert await asyncio.to_thread(finished.wait, 1.0)
+        assert await asyncio.to_thread(worker_done.wait, 1.0)
+        completed = resolver_module.subprocess.CompletedProcess(
+            resolver_module._WORKER_COMMAND,
+            0,
+            b'{"addresses":["93.184.216.34"]}',
+        )
+        monkeypatch.setattr(
+            resolver_module.subprocess,
+            "run",
+            lambda *args, **kwargs: completed,
+        )
         assert await asyncio.to_thread(resolver.resolve, "third.example", 443, 1.0) == (PUBLIC_IP,)
-        assert calls == 2
     finally:
         release.set()
-        executor.shutdown(wait=True, cancel_futures=True)

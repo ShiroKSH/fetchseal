@@ -97,7 +97,7 @@ def content_length(headers: tuple[tuple[str, str], ...]) -> int | None:
     value = header_value(headers, "content-length")
     if value is None:
         return None
-    if not value.isdigit():
+    if not value.isascii() or not value.isdigit():
         raise NetworkError("Content-Length is malformed")
     if len(value) > 20:
         raise BodyLimitError("declared response body exceeds the supported range")
@@ -219,6 +219,7 @@ def _read_chunked(reader: _SocketReader, limits: FetchLimits) -> bytes:
     result = bytearray()
     trailer_bytes = 0
     trailers = 0
+    chunks = 0
     while True:
         line = reader.readline(1_024)
         raw_size = line.split(b";", 1)[0].strip()
@@ -235,6 +236,9 @@ def _read_chunked(reader: _SocketReader, limits: FetchLimits) -> bytes:
                 if trailers > limits.max_header_count or b":" not in trailer:
                     raise HeaderLimitError("HTTP trailers exceed their limit")
                 _parse_header_line(trailer)
+        chunks += 1
+        if chunks > limits.max_chunk_count:
+            raise BodyLimitError("chunked response has too many chunks")
         if len(result) + size > limits.max_raw_body_bytes:
             raise BodyLimitError("chunked response body exceeds the limit")
         result.extend(reader.read_exact(size))
