@@ -9,20 +9,21 @@ verifiable, citation-ready artifacts. Remote content remains untrusted data.
 
 ## Install
 
-FetchSeal requires Python 3.11–3.14. It is not published on PyPI; install from
-a source checkout or a verified GitHub release artifact:
+FetchSeal requires Python 3.11 or newer; CI tests Python 3.11–3.14. It is not
+published on PyPI; install from a source checkout or a verified GitHub release
+artifact:
 
 ```console
 python -m pip install .
 ```
 
-For the `v0.1.0a1` GitHub prerelease, download and verify the attested wheel
+For the `v0.1.0a2` GitHub prerelease, download and verify the attested wheel
 before installing it:
 
 ```console
-gh release download v0.1.0a1 --repo ShiroKSH/fetchseal --pattern "*.whl"
-gh attestation verify fetchseal-0.1.0a1-py3-none-any.whl --repo ShiroKSH/fetchseal
-python -m pip install fetchseal-0.1.0a1-py3-none-any.whl
+gh release download v0.1.0a2 --repo ShiroKSH/fetchseal --pattern "*.whl"
+gh attestation verify fetchseal-0.1.0a2-py3-none-any.whl --repo ShiroKSH/fetchseal
+python -m pip install fetchseal-0.1.0a2-py3-none-any.whl
 ```
 
 The project has no core runtime dependencies. The optional MCP adapter is
@@ -114,7 +115,8 @@ Within the documented threat model, strict mode provides:
   8,192-character ceiling, and lossless IDNA normalization: Unicode hosts are
   NFC-normalized, lowercased, and rejected if encode/decode changes them;
 - denial of userinfo, ambiguous numeric hosts, local names, special IP ranges,
-  metadata addresses, and non-default ports;
+  cloud metadata and platform-service addresses including Azure WireServer
+  (also through IPv4-mapped IPv6 and NAT64), and non-default ports;
 - fail-closed evaluation of every DNS answer;
 - a TCP connection to the selected IP, with the original host retained for HTTP
   Host, TLS SNI, and certificate hostname verification;
@@ -122,16 +124,20 @@ Within the documented threat model, strict mode provides:
 - full revalidation and a fresh connection for every manual redirect;
 - no TLS downgrade, proxy, credentials, cookies, HTTP/2 coalescing, JavaScript,
   subresource loads, external XML entities, or telemetry;
-- explicit limits on resolver concurrency, time, informational responses,
-  headers, raw/decoded bytes, decompression ratio, document structure, text,
-  Markdown, whitespace normalization, heading paths, link URLs, locators,
-  sections, and links; oversized HTML links are rejected before URL joining;
+- explicit limits on resolver concurrency, time, informational responses, HTTP
+  chunks, headers, raw/decoded bytes, decompression ratio, JSON nodes, document
+  structure, text, Markdown, whitespace normalization, heading paths, link URLs,
+  locators, sections, and links; oversized HTML links are rejected before URL
+  joining;
+- pre-parse JSON root/cardinality/node limits and artifact structure budgets,
+  with redirect-chain length enforced before entry traversal;
 - strict TLS EOF handling and non-expanding redaction of every query value from
   exported URL metadata; a query is omitted when placeholders would expand it,
   while the original remains only in in-memory request state;
-- opt-in-only recording with atomic, content-addressed local files; record,
-  replay, and direct body reads cap manifest/body/artifact sizes and verify the
-  manifest, hashes, capture ID, content ID, artifact, and body as one binding.
+- opt-in-only recording with process-safe, first-writer-wins content-addressed
+  captures; record, replay, and direct body reads share one per-capture lock,
+  cap manifest/body/artifact sizes, and verify the manifest, hashes, capture ID,
+  content ID, artifact, and body as one binding.
 
 Human-oriented CLI output escapes terminal controls. JSON/JSONL remains
 canonical for files and pipes; interactive terminal rendering escapes C1

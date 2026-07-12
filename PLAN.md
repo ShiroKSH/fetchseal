@@ -11,8 +11,9 @@ telemetry service.
 ## Architecture
 
 1. `url.py` parses and normalizes a URL before DNS or network activity.
-2. `resolver.py` resolves through an injectable resolver; `policy.py` classifies
-   every answer. One denied answer denies the request.
+2. `resolver.py` resolves through an injectable resolver; each system lookup runs
+   in an isolated worker behind one process-wide four-slot gate. `policy.py`
+   classifies every answer, and one denied answer denies the request.
 3. `transport.py` opens a fresh TCP connection directly to one validated IP;
    `_http11.py` owns bounded HTTP parsing, framing, and content decoding.
    For HTTPS it uses the original host for SNI and certificate verification.
@@ -24,9 +25,12 @@ telemetry service.
 5. `artifact.py` builds and verifies immutable ContextArtifact v1 values using
    canonical JSON and SHA-256 fingerprints.
 6. `cache.py` optionally records exact decoded bytes and artifact JSON using
-   content-addressed paths and atomic restricted-permission writes. It applies
-   fixed read/write caps and one shared manifest/artifact/body verification path,
-   including post-write readback.
+   content-addressed paths, a cross-process per-capture lock, and atomic
+   restricted-permission writes. It applies fixed read/write caps and one shared
+   manifest/artifact/body verification path, preserves the first complete
+   verified record, repairs incomplete first writes, and performs post-write
+   readback. A POSIX child resets inherited process-local lock state before it
+   enters the filesystem lock.
 7. `client.py`, `async_client.py`, `api.py`, and `cli.py` expose sync, async,
    Python, and command-line interfaces. Async uses an isolated worker thread
    around the same audited sync core for strict behavioral parity in v0.1.
@@ -43,8 +47,9 @@ telemetry service.
 
 ### Assets and trust boundaries
 
-- protected assets: local/internal network reachability, cloud metadata,
-  process memory, local files, secrets, CPU/memory/time, artifact integrity;
+- protected assets: local/internal network reachability, cloud metadata and
+  platform-service endpoints, process memory, local files, secrets,
+  CPU/memory/time, artifact integrity;
 - untrusted boundary: every URL, DNS answer, response byte, redirect, and
   extracted string;
 - trusted in v0.1: local process, Python runtime, OS resolver/socket/TLS stack,
@@ -78,21 +83,25 @@ preflight-only hostname request.
   ambiguous numeric address, invalid or lossy IDNA mapping, dotless/local host,
   invalid Unicode scalar, or URL overlong before or after percent encoding;
 - only default ports unless the policy explicitly allows another;
-- every DNS answer must be public and non-special; mixed answers fail closed;
+- every DNS answer must be public and non-special; cloud platform-service
+  addresses such as Azure WireServer and mixed answers fail closed;
 - direct IP connection, original Host/SNI, verified certificate, exact peer pin;
 - fresh connection and full policy evaluation for every redirect;
 - no HTTPS downgrade, redirect loop, cookies, auth, proxy, netrc, or environment
   trust; no HTTP/2 coalescing or cross-origin connection reuse;
 - bounded DNS concurrency, DNS/connect/first-byte/total time, informational
-  responses, aggregate headers, raw and decoded bytes, decompression ratio,
-  text, Markdown, heading paths, link URLs, locators, sections, links, and
-  nesting; HTML normalization and URL joining preflight their output, and
-  parser/codec failures remain typed;
+  responses, HTTP chunk records, aggregate headers, raw and decoded bytes,
+  decompression ratio, JSON nodes, text, Markdown, heading paths, link URLs,
+  locators, sections, links, and nesting; JSON/artifact structure is preflighted
+  before eager parsing, redirect cardinality before traversal, and HTML
+  normalization and URL joining before retaining output; parser/codec failures
+  remain typed;
 - no JS, CSS, SVG script, XSLT, external XML entity, browser, or subresource load;
 - URLs in diagnostics, links, and stored metadata redact every query value
   without expanding output, omitting the query when necessary;
-- persistent storage is opt-in, content-addressed, atomic, permission-limited,
-  size-capped, and fully integrity-bound on both replay and direct body reads;
+- persistent storage is opt-in, content-addressed, process-serialized,
+  first-writer-wins, permission-limited, size-capped, and fully integrity-bound
+  on both replay and direct body reads;
 - CLI terminal rendering escapes text controls and emits JSON-valid escapes for
   C1 controls without changing file or pipe serialization;
 - the capture hash binds every nonvolatile artifact field; `fetched_at` and
@@ -107,18 +116,18 @@ preflight-only hostname request.
 4. Sync/async clients, top-level API, inspect and CLI.
 5. Record/replay/diff, JSON Schema, conformance fixture, optional MCP adapter.
 6. Security/unit/integration/CLI tests and coverage gates.
-7. Documentation, CI matrix, release build/attestation/SBOM preparation.
+7. Documentation, CI matrix, release build, dependency audit, and attestation.
 8. Lint, strict typing, test, schema, wheel/sdist, and package-content checks.
 
 ## Residual risks
 
 - DNSSEC is not performed; DNS answers are constrained, pinned, and recorded but
   not authenticated. A public attacker-controlled IP remains permitted.
-- The OS resolver may not make DNS timeout interruption immediate on every
-  platform; the API enforces its result deadline and caps concurrent unresolved
-  calls at four.
-- Async cancellation cannot forcibly terminate a worker blocked inside an OS
-  resolver call; socket operations themselves have deadlines.
+- Resolver process startup is not interruptible on every platform and adds to
+  lookup latency; at most four isolated workers can be active.
+- Async cancellation does not immediately stop its synchronous resolver thread;
+  after worker startup, the subprocess timeout kills and reaps the isolated
+  worker before releasing capacity.
 - Certificate trust inherits the explicitly selected/default OS CA store; CA or
   OS compromise is out of scope.
 - Public IP classification cannot determine whether unusual routing, NAT, or a
@@ -129,6 +138,8 @@ preflight-only hostname request.
   headers fail closed.
 - Extraction is deterministic and bounded, not semantic truth preservation;
   HTML locators describe the normalized static parse, not original byte ranges.
+- Cache serialization relies on ordinary local filesystem locking; network or
+  userspace filesystems with weaker lock semantics are outside the v0.1 contract.
 - Delimiters and advisory prompt-injection signals are annotations, not a model
   security boundary. Consumers must keep artifact content untrusted.
 - Cache confidentiality depends on the trusted local account and filesystem;
