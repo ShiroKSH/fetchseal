@@ -2,9 +2,8 @@
 
 ## Supported versions
 
-Before the first public release, security fixes are made on the development
-branch. After release, the latest minor release line receives security fixes;
-older pre-1.0 lines may require upgrading.
+Security fixes target the default branch and the latest pre-1.0 release line.
+Older alpha releases may require upgrading.
 
 ## Reporting a vulnerability
 

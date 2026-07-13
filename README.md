@@ -142,8 +142,10 @@ canonical for files and pipes; interactive terminal rendering escapes C1
 controls with JSON-valid Unicode escapes.
 
 These are implementation properties, not a claim that every deployment is
-immune to SSRF. See [security guarantees](docs/security-guarantees.md), the
-[threat model](docs/threat-model.md), and [residual risks](docs/residual-risks.md).
+immune to SSRF. See the
+[security guarantees](https://github.com/ShiroKSH/fetchseal/blob/main/docs/security-guarantees.md),
+[threat model](https://github.com/ShiroKSH/fetchseal/blob/main/docs/threat-model.md),
+and [residual risks](https://github.com/ShiroKSH/fetchseal/blob/main/docs/residual-risks.md).
 
 ## Non-goals
 
@@ -166,8 +168,8 @@ tools are unsafe.
 
 ## More
 
-- [Architecture](docs/architecture.md)
-- [Artifact format](docs/artifact-format.md)
-- [Policies](docs/policies.md)
-- [Security policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md)
+- [Architecture](https://github.com/ShiroKSH/fetchseal/blob/main/docs/architecture.md)
+- [Artifact format](https://github.com/ShiroKSH/fetchseal/blob/main/docs/artifact-format.md)
+- [Policies](https://github.com/ShiroKSH/fetchseal/blob/main/docs/policies.md)
+- [Security policy](https://github.com/ShiroKSH/fetchseal/security/policy)
+- [Contributing](https://github.com/ShiroKSH/fetchseal/blob/main/CONTRIBUTING.md)
