@@ -3,27 +3,25 @@
 Fetch public HTTP(S) resources under a strict network policy and turn them into
 verifiable, citation-ready artifacts. Remote content remains untrusted data.
 
-> **Alpha:** FetchSeal is pre-release software. The package is not yet published
-> on PyPI, and trademark clearance is still pending. Expect API changes before
-> 1.0.
+> **Alpha:** FetchSeal is pre-release software published on PyPI. Expect API
+> changes before 1.0.
 
 ## Install
 
-FetchSeal requires Python 3.11 or newer; CI tests Python 3.11–3.14. It is not
-published on PyPI; install from a source checkout or a verified GitHub release
-artifact:
+FetchSeal requires Python 3.11 or newer; CI tests Python 3.11–3.14. Install the
+base package from PyPI:
 
 ```console
-python -m pip install .
+python -m pip install fetchseal
 ```
 
-For the `v0.1.0a2` GitHub prerelease, download and verify the attested wheel
+For the `v0.1.0a3` GitHub prerelease, download and verify the attested wheel
 before installing it:
 
 ```console
-gh release download v0.1.0a2 --repo ShiroKSH/fetchseal --pattern "*.whl"
-gh attestation verify fetchseal-0.1.0a2-py3-none-any.whl --repo ShiroKSH/fetchseal
-python -m pip install fetchseal-0.1.0a2-py3-none-any.whl
+gh release download v0.1.0a3 --repo ShiroKSH/fetchseal --pattern "*.whl"
+gh attestation verify fetchseal-0.1.0a3-py3-none-any.whl --repo ShiroKSH/fetchseal
+python -m pip install fetchseal-0.1.0a3-py3-none-any.whl
 ```
 
 The project has no core runtime dependencies. The optional MCP adapter is
@@ -31,7 +29,7 @@ separate. It applies stricter extraction limits and rejects serialized artifact
 payloads larger than 4 MiB:
 
 ```console
-python -m pip install ".[mcp]"
+python -m pip install "fetchseal[mcp]"
 ```
 
 ## CLI
@@ -144,8 +142,10 @@ canonical for files and pipes; interactive terminal rendering escapes C1
 controls with JSON-valid Unicode escapes.
 
 These are implementation properties, not a claim that every deployment is
-immune to SSRF. See [security guarantees](docs/security-guarantees.md), the
-[threat model](docs/threat-model.md), and [residual risks](docs/residual-risks.md).
+immune to SSRF. See the
+[security guarantees](https://github.com/ShiroKSH/fetchseal/blob/main/docs/security-guarantees.md),
+[threat model](https://github.com/ShiroKSH/fetchseal/blob/main/docs/threat-model.md),
+and [residual risks](https://github.com/ShiroKSH/fetchseal/blob/main/docs/residual-risks.md).
 
 ## Non-goals
 
@@ -168,8 +168,8 @@ tools are unsafe.
 
 ## More
 
-- [Architecture](docs/architecture.md)
-- [Artifact format](docs/artifact-format.md)
-- [Policies](docs/policies.md)
-- [Security policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md)
+- [Architecture](https://github.com/ShiroKSH/fetchseal/blob/main/docs/architecture.md)
+- [Artifact format](https://github.com/ShiroKSH/fetchseal/blob/main/docs/artifact-format.md)
+- [Policies](https://github.com/ShiroKSH/fetchseal/blob/main/docs/policies.md)
+- [Security policy](https://github.com/ShiroKSH/fetchseal/security/policy)
+- [Contributing](https://github.com/ShiroKSH/fetchseal/blob/main/CONTRIBUTING.md)
