@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0a4 - Unreleased
+
 ## 0.1.0a3 - 2026-07-13
 
 - Publish FetchSeal to PyPI through GitHub OIDC trusted publishing and document direct installation with `pip`.
