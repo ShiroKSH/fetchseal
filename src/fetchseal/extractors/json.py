@@ -19,7 +19,7 @@ from .base import (
 )
 
 _JsonValue: TypeAlias = (
-    None | bool | int | float | str | list["_JsonValue"] | dict[str, "_JsonValue"]
+    bool | int | float | str | list["_JsonValue"] | dict[str, "_JsonValue"] | None
 )
 
 
